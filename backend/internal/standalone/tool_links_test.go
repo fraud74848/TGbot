@@ -494,6 +494,54 @@ func TestNormalizeToolLinks(t *testing.T) {
 	}
 }
 
+func TestNormalizeToolLinkIcons(t *testing.T) {
+	const png = "data:image/png;base64,iVBORw0KGgo="
+	good, err := normalizeToolLinks([]toolLink{
+		{Name: "a", URL: "https://a.example"},
+		{Name: "b", URL: "https://b.example", Icon: "  " + png + "  "},
+		{Name: "c", URL: "https://c.example", Icon: "https://c.example/logo.png"},
+		{Name: "d", URL: "https://d.example", Icon: "data:image/svg+xml;base64,PHN2Zy8+"},
+	})
+	if err != nil {
+		t.Fatalf("valid icons rejected: %v", err)
+	}
+	if good[0].Icon != "" || good[1].Icon != png || good[2].Icon != "https://c.example/logo.png" || good[3].Icon == "" {
+		t.Fatalf("unexpected icons: %+v", good)
+	}
+
+	bad := map[string]string{
+		"javascript":     "javascript:alert(1)",
+		"html data url":  "data:text/html;base64,PHNjcmlwdD4=",
+		"bad base64":     "data:image/png;base64,@@@",
+		"ftp":            "ftp://example.com/a.png",
+		"relative":       "/a.png",
+		"space":          "https://example.com/a b.png",
+		"credentials":    "https://u:p@example.com/a.png",
+		"too large":      "data:image/png;base64," + strings.Repeat("A", toolLinkIconMax),
+		"address length": "https://example.com/" + strings.Repeat("a", siteImageURLMax),
+	}
+	for label, icon := range bad {
+		if _, err := normalizeToolLinks([]toolLink{{Name: "x", URL: "https://example.com", Icon: icon}}); err == nil {
+			t.Errorf("%s: icon %.40q must be rejected", label, icon)
+		}
+	}
+
+	// 30 links with the largest allowed icon must still fit the request body limit.
+	const prefix = "data:image/png;base64,"
+	big := prefix + strings.Repeat("A", (toolLinkIconMax-len(prefix))/4*4) // valid base64 length
+	items := make([]toolLink, toolLinksMax)
+	for i := range items {
+		items[i] = toolLink{Name: "n", URL: "https://example.com", Icon: big}
+	}
+	if _, err := normalizeToolLinks(items); err != nil {
+		t.Fatalf("30 full-size icons must be accepted: %v", err)
+	}
+	raw, _ := json.Marshal(map[string]any{"items": items})
+	if len(raw) >= toolLinksBodyMax {
+		t.Fatalf("worst-case body %d bytes exceeds the %d limit", len(raw), toolLinksBodyMax)
+	}
+}
+
 // Needs a real PostgreSQL: TOOLLINKS_TEST_DSN="host=... dbname=... sslmode=disable go test -run ToolLinksHandler
 func TestToolLinksHandlerDB(t *testing.T) {
 	dsn := os.Getenv("TOOLLINKS_TEST_DSN")

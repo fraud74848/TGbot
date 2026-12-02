@@ -2451,12 +2451,17 @@ const (
 	toolLinksMax        = 30
 	toolLinkNameMax     = 20
 	toolLinkURLMax      = 500
+	// Icon: an inline image (data URL, the page shrinks pictures to 64px first) or an
+	// absolute http(s) address. 30 links * 40 KB stays far below toolLinksBodyMax.
+	toolLinkIconMax  = 40 * 1024
+	toolLinksBodyMax = 2 << 20
 )
 
 type toolLink struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
 	URL  string `json:"url"`
+	Icon string `json:"icon"`
 }
 
 var toolLinkIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
@@ -2502,12 +2507,18 @@ func normalizeToolLinks(in []toolLink) ([]toolLink, error) {
 		if u.User != nil {
 			return nil, fmt.Errorf("「%s」的链接不能包含账号密码", name)
 		}
+		// The icon is optional; siteImage returns "" for an empty value and only lets
+		// raster/svg data URLs or http(s) addresses through (it is used as <img src> only).
+		icon, err := siteImage("「"+name+"」", item.Icon, toolLinkIconMax)
+		if err != nil {
+			return nil, err
+		}
 		id := strings.TrimSpace(item.ID)
 		if !toolLinkIDPattern.MatchString(id) || seen[id] {
 			id = uuid.NewString()
 		}
 		seen[id] = true
-		out = append(out, toolLink{ID: id, Name: name, URL: raw})
+		out = append(out, toolLink{ID: id, Name: name, URL: raw, Icon: icon})
 	}
 	return out, nil
 }
@@ -2539,7 +2550,7 @@ func (a Auth) ToolLinks(c *gin.Context) {
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 15*time.Second)
 	defer cancel()
 	if c.Request.Method == http.MethodPut {
-		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 128<<10)
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, toolLinksBodyMax)
 		var body struct {
 			Items []toolLink `json:"items"`
 		}
