@@ -39,7 +39,7 @@
                 <el-button v-if="form.icon" size="small" round text :disabled="writing" @click="form.icon = ''">移除</el-button>
               </div>
             </div>
-            <el-input v-model="iconUrlText" class="tl-icon-url" clearable placeholder="或填写图片网址 https://example.com/logo.png" :disabled="writing || (full && !editingId)" />
+            <el-input v-model="iconUrlText" class="tl-icon-url" clearable placeholder="或填写图片网址 https://..." :disabled="writing || (full && !editingId)" />
             <p class="tl-hint">支持 PNG / JPG / WebP / GIF / SVG / ICO，上传后会自动缩小到 64 像素；不设置则显示默认图标。</p>
             <input ref="fileRef" class="tl-file" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml,.ico" @change="onIconFile" />
           </el-form-item>
@@ -403,8 +403,9 @@ async function remove(item: ToolLink) {
 .tl-empty b { color: var(--tl-ink); font-size: 15px; }
 .tl-empty p { margin: 0; max-width: 320px; font-size: 13px; line-height: 1.7; color: var(--tl-muted); }
 
-.tl-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; position: relative; }
+.tl-rows { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; position: relative; }
 .tl-row {
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 14px;

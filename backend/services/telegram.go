@@ -6269,9 +6269,11 @@ func (s *WorkforceTelegramService) GetDeviceTelegramBindingByDevice(ctx context.
 
 // ---- Source: backend/services/workforce_tg_export.go ----
 type tgExportActivityStat struct {
-	Count int
-	Time  int
-	Fine  float64
+	Count         int
+	Time          int
+	Fine          float64
+	OvertimeCount int
+	OvertimeTime  int
 }
 type tgExportUserStat struct {
 	UserID               int64
@@ -6672,6 +6674,8 @@ func (s *WorkforceTelegramService) buildTelegramExportStats(ctx context.Context,
 				activity.Count += count
 				activity.Time += totalSec
 				activity.Fine += actFine
+				activity.OvertimeCount += otCount
+				activity.OvertimeTime += otSec
 				st.Activities[actName] = activity
 			}
 			st.TotalActivityCount += count
@@ -6872,7 +6876,7 @@ func (s *WorkforceTelegramService) writeTelegramStatsWorkbook(f *excelize.File, 
 	startLabel, endLabel := telegramExportWorkColumnHeaders(usePunchTimes)
 	headers := []string{"用户ID", "用户昵称", "班次", "工作天数", startLabel, endLabel, "工作时长"}
 	for _, act := range activityNames {
-		headers = append(headers, act+"次数", act+"总时长", act+"罚款")
+		headers = append(headers, act+"次数", act+"总时长", act+"超时次数", act+"超时时长", act+"罚款")
 	}
 	headers = append(headers,
 		"活动次数总计", "活动用时总计", "超时次数", "超时时长",
@@ -6961,6 +6965,8 @@ func (s *WorkforceTelegramService) writeTelegramStatsWorkbook(f *excelize.File, 
 			row = append(row,
 				formatExportValue(info.Count, false),
 				formatExportValue(info.Time, true),
+				formatExportValue(info.OvertimeCount, false),
+				formatExportValue(info.OvertimeTime, true),
 				formatExportFineAmount(info.Fine),
 			)
 		}

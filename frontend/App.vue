@@ -4,15 +4,15 @@
     <aside ref="sidebarRef">
       <router-link class="brand" to="/"><img class="brand-icon" :src="site.logo" :alt="site.settings.sidebarTitle" /><div>{{site.settings.sidebarTitle}}<small v-if="site.settings.sidebarSubtitle">{{site.settings.sidebarSubtitle}}</small></div></router-link>
       <nav>
-        <router-link v-for="item in menus" :key="item.path" :to="item.path" :title="item.label" :data-menu-path="item.path" :class="{'router-link-exact-active':activeMenuPath===item.path}"><el-icon class="menu-icon"><component :is="item.icon" /></el-icon><span class="menu-label">{{item.label}}</span></router-link>
-        <button v-if="canUseTools" class="settings-toggle" :class="{'group-active':inTools}" @click="toggleTools" :aria-expanded="toolsOpen" title="工具"><el-icon class="menu-icon"><Suitcase /></el-icon><span class="menu-label">工具</span><el-icon v-if="!collapsed" class="group-chevron" :class="{'is-open':toolsOpen}"><ArrowRight /></el-icon></button>
+        <router-link v-for="item in menus" :key="item.path" :to="item.path" :title="item.label" :data-menu-path="item.path" :class="{'router-link-exact-active':activeMenuPath===item.path}"><MenuIcon class="menu-icon" :custom="site.menuIcon(item.path)" :icon="item.icon" /><span class="menu-label">{{item.label}}</span></router-link>
+        <button v-if="canUseTools" class="settings-toggle" :class="{'group-active':inTools}" @click="toggleTools" :aria-expanded="toolsOpen" title="工具"><MenuIcon class="menu-icon" :custom="site.menuIcon('group:tools')" :icon="Suitcase" /><span class="menu-label">工具</span><el-icon v-if="!collapsed" class="group-chevron" :class="{'is-open':toolsOpen}"><ArrowRight /></el-icon></button>
         <div v-if="canUseTools" v-show="toolsOpen" class="settings-items">
-          <a v-for="item in allToolLinks" :key="item.id" :href="item.href" target="_blank" rel="noopener noreferrer" :title="item.label"><img v-if="item.iconUrl&&!iconFailed[item.iconUrl]" class="menu-icon menu-img" :src="item.iconUrl" alt="" referrerpolicy="no-referrer" @error="iconFailed[item.iconUrl]=true" /><el-icon v-else class="menu-icon"><component :is="item.icon" /></el-icon><span class="menu-label">{{item.label}}</span></a>
-          <router-link v-if="canConfigTools" to="/tool-links" title="配置链接" data-menu-path="/tool-links" :class="{'router-link-exact-active':activeMenuPath==='/tool-links'}"><el-icon class="menu-icon"><Operation /></el-icon><span class="menu-label">配置链接</span></router-link>
+          <a v-for="item in allToolLinks" :key="item.id" :href="item.href" target="_blank" rel="noopener noreferrer" :title="item.label"><MenuIcon class="menu-icon" :custom="item.custom" :icon="item.icon" /><span class="menu-label">{{item.label}}</span></a>
+          <router-link v-if="canConfigTools" to="/tool-links" title="配置链接" data-menu-path="/tool-links" :class="{'router-link-exact-active':activeMenuPath==='/tool-links'}"><MenuIcon class="menu-icon" :custom="site.menuIcon('tool:config')" :icon="Operation" /><span class="menu-label">配置链接</span></router-link>
         </div>
-        <button class="settings-toggle" :class="{'group-active':inSettings}" @click="toggleSettings" :aria-expanded="settingsOpen" title="设置"><el-icon class="menu-icon"><Setting /></el-icon><span class="menu-label">设置</span><el-icon v-if="!collapsed" class="group-chevron" :class="{'is-open':settingsOpen}"><ArrowRight /></el-icon></button>
+        <button class="settings-toggle" :class="{'group-active':inSettings}" @click="toggleSettings" :aria-expanded="settingsOpen" title="设置"><MenuIcon class="menu-icon" :custom="site.menuIcon('group:settings')" :icon="Setting" /><span class="menu-label">设置</span><el-icon v-if="!collapsed" class="group-chevron" :class="{'is-open':settingsOpen}"><ArrowRight /></el-icon></button>
         <div v-show="settingsOpen" class="settings-items">
-          <router-link v-for="item in settingsMenus" :key="item.path" :to="item.path" :title="item.label" :data-menu-path="item.path" :class="{'router-link-exact-active':activeMenuPath===item.path}"><el-icon class="menu-icon"><component :is="item.icon" /></el-icon><span class="menu-label">{{item.label}}</span></router-link>
+          <router-link v-for="item in settingsMenus" :key="item.path" :to="item.path" :title="item.label" :data-menu-path="item.path" :class="{'router-link-exact-active':activeMenuPath===item.path}"><MenuIcon class="menu-icon" :custom="site.menuIcon(item.path)" :icon="item.icon" /><span class="menu-label">{{item.label}}</span></router-link>
         </div>
       </nav>
     </aside>
@@ -30,7 +30,8 @@ import {ElMessage,ElMessageBox} from 'element-plus';
 import {Odometer,User,Setting,AlarmClock,List,Tickets,Position,Calendar,Checked,Wallet,Lock,Key,Delete,ArrowRight,Fold,Expand,SwitchButton,Suitcase,Document,Picture,Link,Operation,Brush,Monitor} from '@element-plus/icons-vue';
 import WorkspaceTabs from './components/WorkspaceTabs.vue';
 import request from './api/request';
-import {computed,reactive,ref,watch,nextTick,onMounted,onUnmounted} from 'vue';
+import {computed,ref,watch,nextTick,onMounted,onUnmounted} from 'vue';
+import MenuIcon from './components/MenuIcon.vue';
 import {useRoute,useRouter} from 'vue-router';
 import {useUserStore,canOpenPage} from './store/user';
 import {useToolLinksStore} from './store/toolLinks';
@@ -71,9 +72,7 @@ watch(()=>[user.isAuthenticated,user.userId,canUseTools.value] as const,([auth,,
 // 工具：外部网页，点击后在新标签页打开
 const builtinToolLinks=[{id:'read',href:'https://fraud74848.github.io/read/',label:'读取文件',icon:Document},{id:'image',href:'https://dhmubai1688-ai.github.io/ll18/',label:'图片编辑',icon:Picture}];
 // 内置工具在前（可在「设置」里关闭显示），「配置链接」里添加的自定义链接接在后面
-const allToolLinks=computed(()=>[...builtinToolLinks.filter(x=>!site.toolHidden(x.id)).map(x=>({...x,id:'builtin:'+x.href,iconUrl:''})),...toolLinksStore.safeItems.map(x=>({id:'custom:'+x.id,href:x.url,label:x.name,icon:Link,iconUrl:x.icon||''}))]);
-// 自定义图标加载失败（例如外部图片地址失效）时退回默认图标
-const iconFailed=reactive<Record<string,boolean>>({});
+const allToolLinks=computed(()=>[...builtinToolLinks.filter(x=>!site.toolHidden(x.id)).map(x=>({...x,custom:site.menuIcon('tool:'+x.id),id:'builtin:'+x.href})),...toolLinksStore.safeItems.map(x=>({id:'custom:'+x.id,href:x.url,label:x.name,icon:Link,custom:x.icon||''}))]);
 const allMenus=[{path:'/',label:'首页概览',icon:Odometer},{path:'/telegram-punch',label:'后台打卡',icon:Position},{path:'/telegram-records',label:'打卡记录',icon:Tickets},{path:'/attendance',label:'考勤明细',icon:Calendar},{path:'/penalty-details',label:'罚款详情',icon:Wallet},{path:'/attendance-review',label:'待确认审批',icon:Checked}];
 const settingItems=[{path:'/telegram',label:'打卡规则',icon:AlarmClock},{path:'/accounts',label:'子账号管理',icon:User},{path:'/roles',label:'角色管理',icon:Lock},{path:'/operation-logs',label:'操作日志',icon:List},{path:'/system-monitor',label:'系统监控',icon:Monitor},{path:'/site-settings',label:'站点设置',icon:Brush},{path:'/password',label:'个人资料',icon:User},{path:'/memory',label:'清理内存',icon:Delete}];
 const menus=computed(()=>allMenus.filter(x=>canOpenPage(x.path))),settingsMenus=computed(()=>settingItems.filter(x=>canOpenPage(x.path)));
@@ -180,7 +179,6 @@ nav a {
   gap: 12px;
 }
 .menu-icon { font-size: 20px; flex: 0 0 20px; }
-.menu-img { width: 20px; height: 20px; object-fit: contain; border-radius: 4px; }
 nav a:hover {
   background: var(--app-side-hover, #1a3c3d);
 }

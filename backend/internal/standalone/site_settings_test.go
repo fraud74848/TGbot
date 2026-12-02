@@ -245,3 +245,79 @@ func TestNormalizeSiteSettings(t *testing.T) {
 		t.Errorf("multi-line headline must be kept: %v %q", err, got.LoginHeadline)
 	}
 }
+
+func TestNormalizeSiteMenuIcons(t *testing.T) {
+	const png = "data:image/png;base64,iVBORw0KGgo="
+	d := defaultSiteSettings()
+
+	// Nothing set: an empty (never nil) map, so the JSON document always carries {}.
+	got, err := normalizeSiteSettings(siteSettings{})
+	if err != nil || got.MenuIcons == nil || len(got.MenuIcons) != 0 {
+		t.Fatalf("empty menu icons must be an empty map: %v %+v", err, got.MenuIcons)
+	}
+	if raw, _ := json.Marshal(got); !strings.Contains(string(raw), `"menuIcons":{}`) {
+		t.Errorf("menuIcons must serialise as {}: %s", raw)
+	}
+
+	// Valid icons are kept (trimmed), blank ones are dropped.
+	in := d
+	in.MenuIcons = map[string]string{
+		"/":               "  " + png + "  ",
+		"group:tools":     "https://example.com/tools.png",
+		"tool:config":     "data:image/svg+xml;base64,PHN2Zy8+",
+		"/telegram-punch": "   ",
+	}
+	got, err = normalizeSiteSettings(in)
+	if err != nil {
+		t.Fatalf("valid menu icons rejected: %v", err)
+	}
+	if got.MenuIcons["/"] != png || got.MenuIcons["group:tools"] != "https://example.com/tools.png" ||
+		got.MenuIcons["tool:config"] == "" || len(got.MenuIcons) != 3 {
+		t.Fatalf("unexpected menu icons: %+v", got.MenuIcons)
+	}
+
+	bad := map[string]map[string]string{
+		"unknown key":    {"/evil": png},
+		"empty key":      {"": png},
+		"javascript":     {"/": "javascript:alert(1)"},
+		"html data url":  {"/": "data:text/html;base64,PGI+"},
+		"broken base64":  {"/": "data:image/png;base64,%%%"},
+		"relative":       {"/": "/logo.png"},
+		"credentials":    {"/": "https://u:p@example.com/a.png"},
+		"oversized icon": {"/": "data:image/png;base64," + strings.Repeat("A", siteMenuIconMax)},
+	}
+	for name, icons := range bad {
+		in := d
+		in.MenuIcons = icons
+		if _, err := normalizeSiteSettings(in); err == nil {
+			t.Errorf("%s: must be rejected", name)
+		}
+	}
+
+	// A menu that no longer exists is dropped on the way out of the database instead of
+	// invalidating the whole stored document.
+	stored := map[string]string{"/": png, "/removed-page": png}
+	dropUnknownMenuIcons(stored)
+	if len(stored) != 1 || stored["/"] != png {
+		t.Errorf("unknown menu keys must be dropped: %+v", stored)
+	}
+	dropUnknownMenuIcons(nil) // must not panic
+
+	// The worst case (every menu with a maximum-size icon plus the three branding images)
+	// is accepted and still fits the request body limit.
+	const prefix = "data:image/png;base64,"
+	fill := func(max int) string { return prefix + strings.Repeat("A", (max-len(prefix))/4*4) }
+	worst := d
+	worst.FaviconURL, worst.LogoURL, worst.LoginLogoURL = fill(siteFaviconMax), fill(siteLogoMax), fill(siteLogoMax)
+	worst.MenuIcons = map[string]string{}
+	for k := range siteMenuLabels {
+		worst.MenuIcons[k] = fill(siteMenuIconMax)
+	}
+	if _, err := normalizeSiteSettings(worst); err != nil {
+		t.Fatalf("worst-case settings rejected: %v", err)
+	}
+	raw, _ := json.Marshal(worst)
+	if len(raw) >= siteSettingsBodyMax {
+		t.Fatalf("worst-case body %d bytes exceeds the %d limit", len(raw), siteSettingsBodyMax)
+	}
+}

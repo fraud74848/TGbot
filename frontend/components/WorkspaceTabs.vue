@@ -3,7 +3,7 @@
     <transition-group name="tab" tag="div" class="tabs-track" ref="trackRef" @wheel.prevent="onWheel">
       <div v-for="tab in tabs" :key="tab.path" :data-path="tab.path" class="page-tab" :class="{active: tab.path===activePath}">
         <button class="tab-main" role="tab" :aria-selected="tab.path===activePath" @click="activateTab(tab.fullPath)">
-          <el-icon class="tab-icon" :size="15"><component :is="icons[tab.path]||Document" /></el-icon>
+          <MenuIcon class="tab-icon" :size="15" :custom="site.menuIcon(tab.path==='/tool-links'?'tool:config':tab.path)" :icon="icons[tab.path]||Document" />
           <span class="tab-title">{{tab.title}}</span>
         </button>
         <button :disabled="tabs.length<2" class="tab-close" :aria-label="`关闭${tab.title}`" @click.stop="close(tab.path)">
@@ -37,8 +37,10 @@
 import {computed,nextTick,onBeforeUnmount,ref,watch} from 'vue';
 import {useRoute,useRouter,type RouteLocationNormalizedLoaded} from 'vue-router';
 import {useUserStore,canOpenPage} from '../store/user';
+import {useSiteSettingsStore} from '../store/siteSettings';
+import MenuIcon from './MenuIcon.vue';
 import {ArrowDown,Refresh,Close,CircleClose,Delete,Document,Odometer,User,AlarmClock,List,Tickets,Position,Calendar,Checked,Wallet,Lock,Key,TrendCharts,Link,Brush,Monitor} from '@element-plus/icons-vue';
-const route=useRoute(),router=useRouter(),user=useUserStore();
+const route=useRoute(),router=useRouter(),user=useUserStore(),site=useSiteSettingsStore();
 const emit=defineEmits<{(event:'activate-page'):void}>();
 async function activateTab(fullPath:string){await router.push(fullPath);emit('activate-page')}
 const pages:Record<string,[string,string]>={

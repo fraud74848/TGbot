@@ -10,6 +10,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -27,6 +28,10 @@ const (
 	siteFaviconMax  = 100 * 1024 // data-URL length limit
 	siteLogoMax     = 200 * 1024
 	siteImageURLMax = 500
+	// One custom icon per sidebar menu entry (data URL length; the page shrinks pictures to
+	// 64px first). 19 menus * 24 KB plus the three branding images stays far below the body limit.
+	siteMenuIconMax     = 24 * 1024
+	siteSettingsBodyMax = 2 << 20
 )
 
 type siteSettings struct {
@@ -45,6 +50,9 @@ type siteSettings struct {
 	HiddenTools       []string `json:"hiddenTools"`
 	ThemeID           string   `json:"themeId"`
 	DefaultPage       string   `json:"defaultPage"`
+	// MenuIcons maps a menu key (see siteMenuLabels) to a custom icon; a missing key means
+	// "use the built-in icon".
+	MenuIcons map[string]string `json:"menuIcons"`
 }
 
 var (
@@ -56,6 +64,18 @@ var (
 		"/": true, "/telegram-punch": true, "/telegram-records": true, "/attendance": true,
 		"/penalty-details": true, "/attendance-review": true, "/telegram": true, "/accounts": true,
 		"/roles": true, "/operation-logs": true, "/password": true, "/memory": true,
+	}
+	// Every sidebar entry whose icon can be replaced. "/x" keys are pages, "group:*" are the two
+	// collapsible groups and "tool:*" the entries of the 工具 group. The value is only used in
+	// error messages; keep the keys in step with MENU_ICON_GROUPS in store/siteSettings.ts.
+	siteMenuLabels = map[string]string{
+		"/": "首页概览", "/telegram-punch": "后台打卡", "/telegram-records": "打卡记录",
+		"/attendance": "考勤明细", "/penalty-details": "罚款详情", "/attendance-review": "待确认审批",
+		"/telegram": "打卡规则", "/accounts": "子账号管理", "/roles": "角色管理",
+		"/operation-logs": "操作日志", "/system-monitor": "系统监控", "/site-settings": "站点设置",
+		"/password": "个人资料", "/memory": "清理内存",
+		"group:tools": "「工具」分组", "group:settings": "「设置」分组",
+		"tool:read": "读取文件", "tool:image": "图片编辑", "tool:config": "配置链接",
 	}
 	// Built-in entries of the 工具 group that can be switched off.
 	siteBuiltinTools  = map[string]bool{"read": true, "image": true}
@@ -80,6 +100,17 @@ func defaultSiteSettings() siteSettings {
 		HiddenTools:       []string{},
 		ThemeID:           "forest",
 		DefaultPage:       "/",
+		MenuIcons:         map[string]string{},
+	}
+}
+
+// dropUnknownMenuIcons removes keys that no longer name a menu, so that a menu removed in a
+// later version cannot make the whole stored document fail validation.
+func dropUnknownMenuIcons(m map[string]string) {
+	for k := range m {
+		if _, ok := siteMenuLabels[k]; !ok {
+			delete(m, k)
+		}
 	}
 }
 
@@ -192,6 +223,25 @@ func normalizeSiteSettings(in siteSettings) (siteSettings, error) {
 			return siteSettings{}, err
 		}
 	}
+	out.MenuIcons = map[string]string{}
+	menuKeys := make([]string, 0, len(in.MenuIcons))
+	for k := range in.MenuIcons {
+		menuKeys = append(menuKeys, k)
+	}
+	sort.Strings(menuKeys) // deterministic error messages
+	for _, k := range menuKeys {
+		label, ok := siteMenuLabels[k]
+		if !ok {
+			return siteSettings{}, fmt.Errorf("未知的菜单：%s", k)
+		}
+		icon, err := siteImage("菜单「"+label+"」", in.MenuIcons[k], siteMenuIconMax)
+		if err != nil {
+			return siteSettings{}, err
+		}
+		if icon != "" {
+			out.MenuIcons[k] = icon
+		}
+	}
 	out.HiddenTools = []string{}
 	seen := map[string]bool{}
 	for _, id := range in.HiddenTools {
@@ -238,6 +288,7 @@ func loadSiteSettings(ctx context.Context, db *sql.DB) (siteSettings, error) {
 	if !siteThemeIDs[stored.ThemeID] {
 		stored.ThemeID = "forest" // a theme that no longer exists must not discard the rest
 	}
+	dropUnknownMenuIcons(stored.MenuIcons)
 	safe, err := normalizeSiteSettings(stored)
 	if err != nil {
 		log.Printf("[site-settings] stored value failed validation: %v; using defaults", err)
@@ -262,7 +313,7 @@ func (a Auth) SiteSettings(c *gin.Context) {
 func (a Auth) SaveSiteSettings(c *gin.Context) {
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 15*time.Second)
 	defer cancel()
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 768<<10)
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, siteSettingsBodyMax)
 	var in siteSettings
 	if c.ShouldBindJSON(&in) != nil {
 		models.SendError(c, 400, 400, "设置内容格式错误或图片过大")

@@ -298,6 +298,45 @@
       </section>
       </div>
 
+      <!-- 菜单图标 -->
+      <div v-show="activeTab === 'menus'" class="ss-pane" :inert="!canEdit">
+        <section v-for="g in MENU_ICON_GROUPS" :key="g.title" class="ss-card">
+          <header class="ss-card-head">
+            <span class="ss-ico"><el-icon><component :is="g.icon" /></el-icon></span>
+            <div>
+              <b>{{ g.title }}</b>
+              <small>{{ g.desc }}</small>
+            </div>
+          </header>
+          <ul class="ss-menus">
+            <li v-for="m in g.items" :key="m.key" class="ss-menu-row">
+              <span class="ss-menu-tile" aria-hidden="true"><MenuIcon :custom="form.menuIcons[m.key]" :icon="m.icon" :size="22" /></span>
+              <div class="ss-menu-info">
+                <b>{{ m.label }}</b>
+                <small>{{ form.menuIcons[m.key] ? "使用自定义图标" : "默认图标" }}</small>
+              </div>
+              <el-input
+                class="ss-menu-url"
+                size="small"
+                clearable
+                :model-value="menuUrlText(m.key)"
+                :placeholder="isData(form.menuIcons[m.key] || '') ? '正在使用上传的图片，可粘贴网址替换' : '图片网址 https://…'"
+                @update:model-value="setMenuIcon(m.key, $event)"
+              />
+              <div class="ss-menu-ops">
+                <el-button size="small" round :icon="Upload" @click="pickMenu(m.key)">上传图片</el-button>
+                <el-button size="small" round text :icon="RefreshLeft" :disabled="!form.menuIcons[m.key]" @click="setMenuIcon(m.key, '')">恢复默认</el-button>
+              </div>
+            </li>
+          </ul>
+        </section>
+        <div class="ss-menus-foot">
+          <p class="ss-foot">支持 PNG / JPG / WebP / GIF / SVG / ICO，上传后会自动缩小到 64 像素；没有设置的菜单使用内置图标。修改后点击上方「保存设置」，左侧菜单和已打开的页面标签会立即更新。</p>
+          <el-button round :disabled="!hasMenuIcons" @click="clearMenuIcons">全部恢复默认图标</el-button>
+        </div>
+        <input ref="menuFileRef" class="ss-file" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml,.ico" @change="onMenuFile" />
+      </div>
+
     </template>
   </section>
 </template>
@@ -307,11 +346,13 @@ import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, react
 import { ElMessage, ElMessageBox } from "element-plus";
 import {
   Brush, Picture, Upload, RefreshLeft, EditPen, Lock, Document, Compass, Check, Switch,
-  Odometer, Position, Calendar,
+  Odometer, Position, Calendar, Menu,
 } from "@element-plus/icons-vue";
+import MenuIcon from "../../components/MenuIcon.vue";
+import { safeToolIcon } from "../../store/toolLinks";
 import { useUserStore } from "../../store/user";
 import {
-  useSiteSettingsStore, DEFAULT_ICON, DEFAULT_SETTINGS, THEME_PRESETS, BUILTIN_TOOLS, LANDING_PAGES,
+  useSiteSettingsStore, DEFAULT_ICON, DEFAULT_SETTINGS, THEME_PRESETS, BUILTIN_TOOLS, LANDING_PAGES, MENU_ICON_GROUPS, MENU_ICON_ITEMS,
   formatTitle, themeOf, type SiteSettings,
 } from "../../store/siteSettings";
 
@@ -322,6 +363,7 @@ const tabs = [
   { key: "login", label: "登录页", icon: Lock },
   { key: "theme", label: "主题外观", icon: Brush },
   { key: "page", label: "页面与工具", icon: Switch },
+  { key: "menus", label: "菜单图标", icon: Menu },
 ] as const;
 const activeTab = ref<(typeof tabs)[number]["key"]>("brand");
 
@@ -349,18 +391,21 @@ const store = useSiteSettingsStore();
 const userStore = useUserStore();
 // 查看权限可以打开页面；只有「站点设置 → 编辑」才能修改和保存
 const canEdit = computed(() => userStore.hasPermission("site:edit"));
-const form = reactive<SiteSettings>({ ...DEFAULT_SETTINGS, hiddenTools: [] });
+const form = reactive<SiteSettings>({ ...DEFAULT_SETTINGS, hiddenTools: [], menuIcons: {} });
 const snapshot = ref("");
 const loading = ref(true);
 const saving = ref(false);
 const fileRef = ref<HTMLInputElement | null>(null);
 let pendingKey: ImgKey | null = null;
 
-const dirty = computed(() => JSON.stringify(form) !== snapshot.value);
+// menuIcons 按 key 排序后再比较，避免「改了又改回去」被误判为有修改
+const serialize = () =>
+  JSON.stringify({ ...form, menuIcons: Object.fromEntries(Object.entries(form.menuIcons).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) });
+const dirty = computed(() => serialize() !== snapshot.value);
 
 function fill(s: SiteSettings) {
-  Object.assign(form, { ...s, hiddenTools: [...s.hiddenTools] });
-  snapshot.value = JSON.stringify(form);
+  Object.assign(form, { ...s, hiddenTools: [...s.hiddenTools], menuIcons: { ...s.menuIcons } });
+  snapshot.value = serialize();
 }
 
 onMounted(async () => {
@@ -487,6 +532,44 @@ onActivated(() => {
   if (!loading.value) store.applyTheme(form.themeId);
 });
 
+// ---------- 菜单图标 ----------
+// 每个菜单一张图；与后端 siteMenuIconMax 一致（data URL 的长度上限）
+const MENU_ICON_SIDE = 64;
+const MENU_ICON_LIMIT = 24 * 1024;
+const menuFileRef = ref<HTMLInputElement | null>(null);
+let pendingMenuKey = "";
+const hasMenuIcons = computed(() => Object.keys(form.menuIcons).length > 0);
+const menuUrlText = (key: string) => {
+  const v = form.menuIcons[key] || "";
+  return isData(v) ? "" : v;
+};
+function setMenuIcon(key: string, v: string | number | null | undefined) {
+  const value = String(v ?? "").trim();
+  const next = { ...form.menuIcons };
+  if (value) next[key] = value;
+  else delete next[key];
+  form.menuIcons = next;
+}
+function pickMenu(key: string) {
+  pendingMenuKey = key;
+  menuFileRef.value?.click();
+}
+async function onMenuFile(e: Event) {
+  const input = e.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = "";
+  const key = pendingMenuKey;
+  if (!file || !key) return;
+  try {
+    setMenuIcon(key, await fileToDataUrl(file, MENU_ICON_SIDE, MENU_ICON_LIMIT));
+  } catch (err: any) {
+    ElMessage.error(err?.message || "图片处理失败");
+  }
+}
+function clearMenuIcons() {
+  form.menuIcons = {};
+}
+
 // ---------- 内置工具 ----------
 const toolIcons: Record<string, any> = { read: Document, image: Picture };
 const toolVisible = (id: string) => !form.hiddenTools.includes(id);
@@ -498,9 +581,16 @@ function setToolVisible(id: string, visible: boolean) {
 // ---------- 保存 ----------
 async function save() {
   if (!canEdit.value || saving.value || !dirty.value) return;
+  for (const item of MENU_ICON_ITEMS) {
+    const v = form.menuIcons[item.key];
+    if (v && !safeToolIcon(v)) {
+      activeTab.value = "menus";
+      return void ElMessage.warning(`「${item.label}」的图标无效：请填写以 http:// 或 https:// 开头的图片网址，或直接上传图片`);
+    }
+  }
   saving.value = true;
   try {
-    await store.save({ ...form, hiddenTools: [...form.hiddenTools] });
+    await store.save({ ...form, hiddenTools: [...form.hiddenTools], menuIcons: { ...form.menuIcons } });
     fill(store.settings);
     ElMessage.success("已保存，所有页面立即生效");
   } catch (e: any) {
@@ -523,7 +613,7 @@ async function resetDefaults() {
   } catch {
     return;
   }
-  Object.assign(form, { ...DEFAULT_SETTINGS, hiddenTools: [] });
+  Object.assign(form, { ...DEFAULT_SETTINGS, hiddenTools: [], menuIcons: {} });
   ElMessage.info("已恢复默认值，点击「保存设置」后生效");
 }
 </script>
@@ -607,6 +697,22 @@ async function resetDefaults() {
 
 /* ---- 图片 ---- */
 .ss-file { display: none; }
+
+/* ---- 菜单图标 ---- */
+.ss-menus { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.ss-menu-row { display: grid; grid-template-columns: 48px minmax(110px, 1fr) minmax(170px, 300px) auto; align-items: center; gap: 14px; min-width: 0; padding: 12px 14px; border: 1px solid var(--ss-line); border-radius: 14px; background: var(--ss-tint-2); }
+.ss-menu-tile { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 12px; background: var(--app-side-bg, #102b2d); color: var(--app-side-accent, #d6f4cb); transition: background .4s; }
+.ss-menu-info { min-width: 0; }
+.ss-menu-info b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; color: var(--ss-ink); }
+.ss-menu-info small { display: block; margin-top: 3px; font-size: 12px; color: var(--ss-muted); }
+.ss-menu-ops { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.ss-menus-foot { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; padding: 4px 4px 0; }
+.ss-menus-foot .ss-foot { flex: 1 1 320px; margin: 0; }
+@media (max-width: 900px) {
+  .ss-menu-row { grid-template-columns: 48px minmax(0, 1fr); }
+  .ss-menu-url, .ss-menu-ops { grid-column: 1 / -1; }
+  .ss-menu-ops { justify-content: flex-start; }
+}
 .ss-imgs { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
 .ss-img { display: flex; gap: 16px; padding: 18px; border: 1px solid transparent; border-radius: 16px; background: linear-gradient(var(--ss-tint-2), var(--ss-tint-2)) padding-box, linear-gradient(135deg, #cfe0d8, var(--ss-tint) 60%, #cfe0d8) border-box; min-width: 0; transition: transform .25s, box-shadow .25s; }
 .ss-img:hover { transform: translateY(-3px); box-shadow: 0 18px 30px -20px #102b2d66; }

@@ -2,6 +2,11 @@ import { defineStore } from "pinia";
 import { computed, ref } from "vue";
 import request from "../api/request";
 import { canOpenPage } from "./user";
+import { safeToolIcon } from "./toolLinks";
+import {
+  Odometer, Position, Tickets, Calendar, Wallet, Checked, AlarmClock, User, Lock, List, Monitor,
+  Brush, Delete, Suitcase, Setting, Document, Picture, Operation,
+} from "@element-plus/icons-vue";
 
 // 站点设置（工具 → 设置）。读取接口是公开的（登录页也要用），保存需要 site:edit。
 export type SiteSettings = {
@@ -20,6 +25,8 @@ export type SiteSettings = {
   hiddenTools: string[];
   themeId: string;
   defaultPage: string;
+  // 自定义菜单图标：菜单 key（见 MENU_ICON_GROUPS）→ 图片；没有的 key 使用内置图标
+  menuIcons: Record<string, string>;
 };
 
 export const DEFAULT_ICON = "https://raw.githubusercontent.com/dh1888/dh18/main/ico/DHPG.png";
@@ -40,6 +47,7 @@ export const DEFAULT_SETTINGS: SiteSettings = {
   hiddenTools: [],
   themeId: "forest",
   defaultPage: "/",
+  menuIcons: {},
 };
 
 export type ThemePreset = {
@@ -70,6 +78,54 @@ export const BUILTIN_TOOLS = [
   { id: "image", label: "图片编辑", desc: "打开外部的「图片编辑」网页" },
 ];
 
+// 左侧菜单里每一项都可以换图标。key 与后端 siteMenuLabels 一致："/xxx" 是页面，
+// "group:*" 是两个分组按钮，"tool:*" 是「工具」分组里的条目。icon 是内置默认图标，
+// 与 App.vue 里菜单用的图标保持一致。
+export type MenuIconItem = { key: string; label: string; icon: any };
+export const MENU_ICON_GROUPS: Array<{ title: string; desc: string; icon: any; items: MenuIconItem[] }> = [
+  {
+    title: "主菜单",
+    desc: "左侧菜单最上面的业务页面",
+    icon: Odometer,
+    items: [
+      { key: "/", label: "首页概览", icon: Odometer },
+      { key: "/telegram-punch", label: "后台打卡", icon: Position },
+      { key: "/telegram-records", label: "打卡记录", icon: Tickets },
+      { key: "/attendance", label: "考勤明细", icon: Calendar },
+      { key: "/penalty-details", label: "罚款详情", icon: Wallet },
+      { key: "/attendance-review", label: "待确认审批", icon: Checked },
+    ],
+  },
+  {
+    title: "「工具」菜单",
+    desc: "「工具」分组按钮，以及它下面的内置工具和「配置链接」入口；在「配置链接」里添加的链接单独设置图标",
+    icon: Suitcase,
+    items: [
+      { key: "group:tools", label: "「工具」分组按钮", icon: Suitcase },
+      { key: "tool:read", label: "读取文件", icon: Document },
+      { key: "tool:image", label: "图片编辑", icon: Picture },
+      { key: "tool:config", label: "配置链接", icon: Operation },
+    ],
+  },
+  {
+    title: "「设置」菜单",
+    desc: "「设置」分组按钮，以及它下面的各个页面",
+    icon: Setting,
+    items: [
+      { key: "group:settings", label: "「设置」分组按钮", icon: Setting },
+      { key: "/telegram", label: "打卡规则", icon: AlarmClock },
+      { key: "/accounts", label: "子账号管理", icon: User },
+      { key: "/roles", label: "角色管理", icon: Lock },
+      { key: "/operation-logs", label: "操作日志", icon: List },
+      { key: "/system-monitor", label: "系统监控", icon: Monitor },
+      { key: "/site-settings", label: "站点设置", icon: Brush },
+      { key: "/password", label: "个人资料", icon: User },
+      { key: "/memory", label: "清理内存", icon: Delete },
+    ],
+  },
+];
+export const MENU_ICON_ITEMS: MenuIconItem[] = MENU_ICON_GROUPS.flatMap((g) => g.items);
+
 // 登录后可选的默认页面（路径与后端白名单一致）
 export const LANDING_PAGES = {
   main: [
@@ -99,13 +155,19 @@ export function formatTitle(format: string, page: string, site: string) {
 const CACHE_KEY = "tg-site-settings";
 
 function clean(data: any): SiteSettings {
-  const out: SiteSettings = { ...DEFAULT_SETTINGS, hiddenTools: [] };
+  const out: SiteSettings = { ...DEFAULT_SETTINGS, hiddenTools: [], menuIcons: {} };
   if (!data || typeof data !== "object") return out;
   for (const key of Object.keys(DEFAULT_SETTINGS) as Array<keyof SiteSettings>) {
-    if (key === "hiddenTools") continue;
+    if (key === "hiddenTools" || key === "menuIcons") continue;
     if (typeof data[key] === "string") (out as any)[key] = data[key];
   }
   if (Array.isArray(data.hiddenTools)) out.hiddenTools = data.hiddenTools.filter((x: unknown) => typeof x === "string");
+  if (data.menuIcons && typeof data.menuIcons === "object" && !Array.isArray(data.menuIcons)) {
+    for (const item of MENU_ICON_ITEMS) {
+      const v = data.menuIcons[item.key];
+      if (typeof v === "string" && safeToolIcon(v)) out.menuIcons[item.key] = v;
+    }
+  }
   if (!THEME_PRESETS.some((x) => x.id === out.themeId)) out.themeId = DEFAULT_SETTINGS.themeId;
   return out;
 }
@@ -137,6 +199,11 @@ export const useSiteSettingsStore = defineStore("siteSettings", () => {
   const logo = computed(() => settings.value.logoUrl || DEFAULT_ICON);
   const favicon = computed(() => settings.value.faviconUrl || DEFAULT_ICON);
   const toolHidden = (id: string) => settings.value.hiddenTools.includes(id);
+  // 菜单自定义图标；没设置（或地址不安全）返回空字符串，调用方就用内置图标
+  const menuIcon = (key: string) => {
+    const v = settings.value.menuIcons[key];
+    return v && safeToolIcon(v) ? v : "";
+  };
 
   function apply(data: any) {
     settings.value = clean(data);
@@ -204,5 +271,5 @@ export const useSiteSettingsStore = defineStore("siteSettings", () => {
     return p && canOpenPage(p) ? p : "/";
   }
 
-  return { settings, loaded, logo, favicon, toolHidden, apply, load, save, applyTheme, applyFavicon, landingPath };
+  return { settings, loaded, logo, favicon, toolHidden, menuIcon, apply, load, save, applyTheme, applyFavicon, landingPath };
 });
